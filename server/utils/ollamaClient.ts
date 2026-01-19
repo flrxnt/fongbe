@@ -1,3 +1,5 @@
+import { Ollama } from 'ollama'
+
 export interface TranslationResult {
     ok: boolean
     translation?: string
@@ -21,7 +23,6 @@ Règles strictes :
  * Mock translation for development without Ollama
  */
 function mockTranslate(text: string): string {
-    // Simple mock that returns a placeholder
     const mockWords: Record<string, string> = {
         'bonjour': 'Akwaba',
         'merci': 'Awanou',
@@ -43,8 +44,26 @@ function mockTranslate(text: string): string {
     return result.charAt(0).toUpperCase() + result.slice(1) + ' [mode mock]'
 }
 
+// Ollama client singleton
+let ollamaClient: Ollama | null = null
+
 /**
- * Translate French text to FON using Ollama Cloud API
+ * Get or create Ollama client instance
+ */
+function getOllamaClient(): Ollama {
+    const config = useRuntimeConfig()
+
+    if (!ollamaClient) {
+        ollamaClient = new Ollama({
+            host: config.ollamaApiUrl,
+        })
+    }
+
+    return ollamaClient
+}
+
+/**
+ * Translate French text to FON using Ollama API
  */
 export async function translateFrToFon(text: string): Promise<TranslationResult> {
     const config = useRuntimeConfig()
@@ -58,47 +77,27 @@ export async function translateFrToFon(text: string): Promise<TranslationResult>
         }
     }
 
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 15000) // 15s timeout
-
     try {
-        const response = await fetch(`${config.ollamaApiUrl}/api/generate`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                ...(config.ollamaApiKey && { 'Authorization': `Bearer ${config.ollamaApiKey}` }),
+        const ollama = getOllamaClient()
+
+        // Create abort controller for timeout
+        const controller = new AbortController()
+        const timeout = setTimeout(() => controller.abort(), 15000)
+
+        const response = await ollama.generate({
+            model: config.ollamaModel,
+            prompt: `Traduis en FON : ${text}`,
+            system: SYSTEM_PROMPT,
+            stream: false,
+            options: {
+                temperature: 0.3,
+                num_predict: 500,
             },
-            body: JSON.stringify({
-                model: config.ollamaModel,
-                prompt: `Traduis en FON : ${text}`,
-                system: SYSTEM_PROMPT,
-                stream: false,
-                options: {
-                    temperature: 0.3, // Lower temperature for more consistent translations
-                    num_predict: 500, // Limit output tokens
-                },
-            }),
-            signal: controller.signal,
         })
 
         clearTimeout(timeout)
 
-        if (!response.ok) {
-            const errorText = await response.text().catch(() => 'Unknown error')
-            console.error('[OllamaClient] API error:', response.status, errorText)
-
-            return {
-                ok: false,
-                error: {
-                    code: 'API_ERROR',
-                    message: 'Le service de traduction est indisponible',
-                },
-            }
-        }
-
-        const data = await response.json()
-
-        if (!data.response) {
+        if (!response.response) {
             return {
                 ok: false,
                 error: {
@@ -109,18 +108,18 @@ export async function translateFrToFon(text: string): Promise<TranslationResult>
         }
 
         // Clean up the response (remove quotes, trim)
-        let translation = data.response.trim()
-        translation = translation.replace(/^["']|["']$/g, '') // Remove surrounding quotes
+        let translation = response.response.trim()
+        translation = translation.replace(/^["']|["']$/g, '')
 
         return {
             ok: true,
             translation,
         }
-    } catch (error) {
-        clearTimeout(timeout)
 
+    } catch (error) {
         if (error instanceof Error) {
-            if (error.name === 'AbortError') {
+            // Handle abort/timeout
+            if (error.name === 'AbortError' || error.message.includes('abort')) {
                 console.error('[OllamaClient] Request timeout')
                 return {
                     ok: false,
@@ -131,14 +130,26 @@ export async function translateFrToFon(text: string): Promise<TranslationResult>
                 }
             }
 
-            console.error('[OllamaClient] Network error:', error.message)
+            // Handle connection errors
+            if (error.message.includes('ECONNREFUSED') || error.message.includes('fetch')) {
+                console.error('[OllamaClient] Connection error:', error.message)
+                return {
+                    ok: false,
+                    error: {
+                        code: 'CONNECTION_ERROR',
+                        message: 'Impossible de se connecter au service de traduction',
+                    },
+                }
+            }
+
+            console.error('[OllamaClient] Error:', error.message)
         }
 
         return {
             ok: false,
             error: {
-                code: 'NETWORK_ERROR',
-                message: 'Erreur de connexion au service de traduction',
+                code: 'API_ERROR',
+                message: 'Le service de traduction est indisponible',
             },
         }
     }
