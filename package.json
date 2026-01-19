@@ -16,9 +16,15 @@
     "@nuxt/image": "2.0.0",
     "@tailwindcss/vite": "^4.1.18",
     "eslint": "^9.0.0",
+    "ioredis": "^5.9.2",
+    "nanoid": "^5.1.6",
     "nuxt": "^4.2.2",
     "tailwindcss": "^4.1.18",
+    "uuid": "^13.0.0",
     "vue": "^3.5.27",
     "vue-router": "^4.6.4"
+  },
+  "devDependencies": {
+    "@types/node": "^25.0.9"
   }
 }
